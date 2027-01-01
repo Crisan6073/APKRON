@@ -12,7 +12,7 @@
 1. Create a Cloudflare D1 database named `apkron-db`.
 2. Copy its database ID into `wrangler.toml` at `database_id`.
 3. Create an R2 bucket named `apkron-apks`.
-4. Create a Cloudflare API token for deployment. Use a custom account-scoped token with Workers Editor and D1 Edit permissions. Restrict it to the account that owns this project.
+4. Create a Cloudflare API token for deployment. For the first deployment, use a custom account-scoped token with Workers Admin and D1 Edit permissions, restricted to this account. Cloudflare requires Workers Admin when the Worker does not exist yet. After the first successful deployment, you can replace it with a narrower token using Workers Editor for the existing Worker plus D1 Edit for migrations.
 5. Create a strong, unique admin secret (at least 32 random bytes). Never reuse a password.
 6. In GitHub, open this repository's Settings → Secrets and variables → Actions, then add:
    - `CLOUDFLARE_API_TOKEN`: the Cloudflare API token
