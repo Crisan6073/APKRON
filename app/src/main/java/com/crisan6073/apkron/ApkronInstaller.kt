@@ -85,48 +85,93 @@ internal object ApkronInstaller {
             deleteRecursively()
             mkdirs()
         }
+        val sourceCopy = File(directory, "source_bundle.xapk")
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            sourceCopy.outputStream().use { output -> input.copyTo(output) }
+        } ?: throw IllegalArgumentException("Android could not read the selected XAPK.")
+        if (sourceCopy.length() == 0L) {
+            directory.deleteRecursively()
+            throw IllegalArgumentException("The selected XAPK file is empty.")
+        }
+
         val found = mutableListOf<Pair<String, File>>()
         var totalBytes = 0L
-        var containsObb = false
-        context.contentResolver.openInputStream(uri)?.use { raw ->
-            ZipInputStream(raw).use { zip ->
-                var entry = zip.nextEntry
-                while (entry != null) {
-                    if (!entry.isDirectory && entry.name.endsWith(".obb", ignoreCase = true)) {
-                        containsObb = true
+        try {
+            java.util.zip.ZipFile(sourceCopy).use { archive ->
+                val entries = mutableListOf<java.util.zip.ZipEntry>()
+                val enumeration = archive.entries()
+                while (enumeration.hasMoreElements()) entries += enumeration.nextElement()
+
+                val apkEntries = entries.filter {
+                    !it.isDirectory && it.name.endsWith(".apk", ignoreCase = true)
+                }
+                val containsObb = entries.any {
+                    !it.isDirectory && it.name.endsWith(".obb", ignoreCase = true)
+                }
+
+                // Some distributors label a normal APK as .xapk. Detect the APK
+                // signature by its internal AndroidManifest.xml instead of failing.
+                if (apkEntries.isEmpty()) {
+                    val isActuallyApk = entries.any {
+                        !it.isDirectory && it.name.equals("AndroidManifest.xml", ignoreCase = true)
                     }
-                    if (!entry.isDirectory && entry.name.endsWith(".apk", ignoreCase = true)) {
-                        if (found.size >= MAX_APK_FILES) throw IllegalArgumentException("This XAPK contains too many APK splits.")
-                        val file = File(directory, "part_${found.size}.apk")
-                        var copied = 0L
-                        file.outputStream().use { output ->
+                    if (isActuallyApk) {
+                        val normalizedApk = File(directory, "single_package.apk")
+                        sourceCopy.copyTo(normalizedApk, overwrite = true)
+                        sourceCopy.delete()
+                        return listOf(normalizedApk)
+                    }
+                    val sample = entries.take(5).joinToString { it.name }
+                    throw IllegalArgumentException(
+                        "This .xapk archive does not contain an APK package. Entries found: ${sample.ifBlank { "none" }}. Check that the uploaded file is a real XAPK bundle."
+                    )
+                }
+
+                if (containsObb) {
+                    throw IllegalArgumentException(
+                        "This XAPK contains OBB game data. APKRON currently supports APK and split-APK bundles, but not OBB data."
+                    )
+                }
+                if (apkEntries.size > MAX_APK_FILES) {
+                    throw IllegalArgumentException("This XAPK contains too many APK splits.")
+                }
+
+                apkEntries.forEachIndexed { index, entry ->
+                    val target = File(directory, "part_$index.apk")
+                    var copied = 0L
+                    archive.getInputStream(entry).use { input ->
+                        target.outputStream().use { output ->
                             val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                             while (true) {
-                                val count = zip.read(buffer)
+                                val count = input.read(buffer)
                                 if (count < 0) break
                                 copied += count
                                 totalBytes += count
-                                if (totalBytes > MAX_TOTAL_BYTES) throw IllegalArgumentException("The XAPK exceeds the 1 GB extraction limit.")
+                                if (totalBytes > MAX_TOTAL_BYTES) {
+                                    throw IllegalArgumentException("The XAPK exceeds the 1 GB extraction limit.")
+                                }
                                 output.write(buffer, 0, count)
                             }
                         }
-                        if (copied > 0L) found += entry.name to file
                     }
-                    zip.closeEntry()
-                    entry = zip.nextEntry
+                    if (copied > 0L) found += entry.name to target
                 }
             }
-        } ?: throw IllegalArgumentException("Android could not read the selected XAPK.")
-
-        if (containsObb) {
+        } catch (error: IllegalArgumentException) {
             directory.deleteRecursively()
-            throw IllegalArgumentException("This XAPK contains OBB data. APKRON can install APK and split packages, but this bundle also needs additional game data that is not supported yet.")
+            throw error
+        } catch (error: Exception) {
+            directory.deleteRecursively()
+            throw IllegalArgumentException(
+                "The selected .xapk is not a valid ZIP/XAPK archive. Make sure the uploaded file is a complete XAPK.",
+                error
+            )
         }
 
-        // Base APK must be installed before configuration splits.
         return found.sortedWith(
-            compareBy<Pair<String, File>> { if (it.first.substringAfterLast('/').equals("base.apk", true)) 0 else 1 }
-                .thenBy { it.first }
+            compareBy<Pair<String, File>> {
+                if (it.first.substringAfterLast('/').equals("base.apk", true)) 0 else 1
+            }.thenBy { it.first }
         ).map { it.second }
     }
 }
