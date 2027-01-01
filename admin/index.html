@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>APKRON Admin</title>
+<style>
+:root{color-scheme:dark;--bg:#090d12;--panel:#111923;--cyan:#54ddf5;--muted:#8495a5}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#fff;font:14px system-ui;padding:28px}
+main{max-width:900px;margin:auto}h1{letter-spacing:4px}h1 span{color:var(--cyan)}.muted{color:var(--muted)}
+section{background:var(--panel);border:1px solid #263440;border-radius:16px;padding:20px;margin:18px 0}
+input,select,button{font:inherit;border-radius:9px;padding:12px;border:1px solid #344451;background:#0b121a;color:#fff}
+input,select{width:100%;margin:6px 0 12px}button{background:var(--cyan);color:#071016;font-weight:800;border:0;cursor:pointer}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}.result{white-space:pre-wrap;overflow-wrap:anywhere;background:#080d12;padding:12px;border-radius:8px;margin-top:12px}
+</style></head>
+<body><main>
+<h1>APK<span>RON</span> <small>ADMIN</small></h1><p class="muted">Control panel · private access</p>
+<section><h2>Conexión</h2><label>URL del Worker</label><input id="api" placeholder="https://apkron-api.tu-subdominio.workers.dev"><label>Token de administrador</label><input id="token" type="password" placeholder="ADMIN_TOKEN"><p class="muted">El token se mantiene solo en esta pestaña. No lo compartas.</p></section>
+<section><h2>Generar licencias</h2><div class="grid"><div><label>Duración</label><select id="duration"><option value="3">3 días</option><option value="7">7 días</option><option value="30" selected>30 días</option><option value="365">1 año</option><option value="null">Lifetime</option></select></div><div><label>Cantidad</label><input id="quantity" type="number" min="1" max="100" value="1"></div></div><button onclick="generate()">GENERAR CLAVES</button><div id="keys" class="result">Las claves aparecerán aquí una sola vez.</div></section>
+<section><h2>Publicar aplicación</h2><div class="grid"><div><label>Slug (ej. util-tool)</label><input id="slug"></div><div><label>Nombre</label><input id="name"></div><div><label>Categoría</label><input id="category" placeholder="Utilities"></div><div><label>Versión</label><input id="version" value="1.0.0"></div></div><label>Descripción</label><input id="description"><label>Clave del archivo en R2</label><input id="r2key" placeholder="apks/mi-app.apk"><label>URL del icono (opcional)</label><input id="icon"><button onclick="publish()">GUARDAR / PUBLICAR</button><p class="muted">Primero se sube el APK al bucket R2 usando una herramienta compatible; luego se registra aquí. Publicá solo archivos que tengas derecho a distribuir.</p></section>
+<div id="status" class="result">Esperando acción.</div>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+async function call(path,options={}){const base=el('api').value.replace(/\/$/,'');if(!base)throw Error('Ingresá la URL del Worker');const res=await fetch(base+path,{...options,headers:{'Authorization':'Bearer '+el('token').value,'Content-Type':'application/json',...(options.headers||{})}});const data=await res.json();if(!res.ok)throw Error(data.error||'Error '+res.status);return data}
+async function generate(){try{const duration=el('duration').value;const data=await call('/admin/licenses',{method:'POST',body:JSON.stringify({durationDays:duration==='null'?null:Number(duration),quantity:Number(el('quantity').value)})});el('keys').textContent=data.licenses.join('\n');el('status').textContent='Licencias generadas. Guardá las claves: no se vuelven a mostrar.'}catch(e){el('status').textContent=e.message}}
+async function publish(){try{const body={slug:el('slug').value,name:el('name').value,category:el('category').value,version:el('version').value,description:el('description').value,r2Key:el('r2key').value,iconUrl:el('icon').value};await call('/admin/apps',{method:'POST',body:JSON.stringify(body)});el('status').textContent='Aplicación registrada. Verificá que el APK exista en R2 antes de distribuir.'}catch(e){el('status').textContent=e.message}}
+</script></body></html>
