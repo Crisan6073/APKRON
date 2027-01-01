@@ -107,3 +107,66 @@ jobs:
             inspection/report.txt
             inspection/archive-files.txt
           retention-days: 7
+
+  rebrand-resource-archive:
+    name: Rebrand Android resources as APKRON
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Replace branding and package resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f Spotify_edit.zip
+          mkdir -p work/original output
+          unzip -q Spotify_edit.zip -d work/original
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          root = Path("work/original")
+          patterns = [
+              (re.compile(r"Mundo\\s*Perfecto\\s*Mods", re.IGNORECASE), "APKRON"),
+              (re.compile(r"MundoPerfecto", re.IGNORECASE), "APKRON"),
+              (re.compile(r"Mundo\\s+Perfecto", re.IGNORECASE), "APKRON"),
+              (re.compile(r"Crisan6073", re.IGNORECASE), "APKRON"),
+          ]
+          changed = []
+          for path in root.rglob("*"):
+              if not path.is_file():
+                  continue
+              try:
+                  before = path.read_text(encoding="utf-8")
+              except (UnicodeDecodeError, OSError):
+                  continue
+              after = before
+              for pattern, replacement in patterns:
+                  after = pattern.sub(replacement, after)
+              if after != before:
+                  path.write_text(after, encoding="utf-8")
+                  changed.append(str(path.relative_to(root)))
+          print("Modified files:")
+          print("\\n".join(changed))
+          print(f"Modified count: {len(changed)}")
+          if not changed:
+              raise SystemExit("No matching branding strings found.")
+          leftovers = []
+          for path in root.rglob("*"):
+              if path.is_file():
+                  try:
+                      value = path.read_text(encoding="utf-8")
+                  except (UnicodeDecodeError, OSError):
+                      continue
+                  if re.search(r"Mundo[\\s_-]*Perfecto|Crisan6073", value, re.IGNORECASE):
+                      leftovers.append(str(path))
+          print("Remaining branding references:", leftovers)
+          if leftovers:
+              raise SystemExit("Old branding remains in text resources.")
+          PY
+          (cd work/original && zip -qr ../../output/Spotify_APKRON_resources.zip .)
+      - name: Upload rebranded resource archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: Spotify-APKRON-rebranded-resources
+          path: output/Spotify_APKRON_resources.zip
+          if-no-files-found: error
+          retention-days: 7
