@@ -97,7 +97,7 @@ private object ApkronApi {
         // Without it, some emulator images accept the request but do not expose
         // the resulting file in the user's Downloads collection.
         val requestedName = app.fileName.ifBlank { "${app.slug}-${app.version}.apk" }
-        val safeFileName = requestedName.substringAfterLast('/').substringAfterLast('\\\\')
+        val safeFileName = requestedName.substringAfterLast('/').substringAfterLast('\\')
             .replace(Regex("[^a-zA-Z0-9._-]"), "_")
             .let { if (it.endsWith(".apk", true) || it.endsWith(".xapk", true)) it else "$it.apk" }
         val request = DownloadManager.Request(Uri.parse(url))
