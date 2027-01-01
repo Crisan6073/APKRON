@@ -159,7 +159,9 @@ export default {
       }
 
       if (request.method === "POST" && path.startsWith("/admin/upload/")) {
-        const key = path.slice("/admin/upload/".length);
+        let key: string;
+        try { key = decodeURIComponent(path.slice("/admin/upload/".length)); }
+        catch { return cors(request, env, json({ error: "Invalid object key encoding" }, 400)); }
         if (!/^[a-zA-Z0-9_./-]{1,180}$/.test(key) || key.includes("..")) return cors(request, env, json({ error: "Invalid object key" }, 400));
         const type = request.headers.get("Content-Type") || "";
         if (!type.includes("application/vnd.android.package-archive") && !type.includes("application/octet-stream")) return cors(request, env, json({ error: "Send an APK file as binary" }, 415));
