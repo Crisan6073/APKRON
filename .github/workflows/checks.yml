@@ -68,3 +68,42 @@ jobs:
           node-version: '22'
       - run: npm install --no-audit --no-fund
       - run: npm run typecheck
+
+  inspect-branding-archive:
+    name: Inspect branding archive
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspect ZIP structure and branding references
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f Spotify_edit.zip || { echo "Spotify_edit.zip not found"; exit 1; }
+          mkdir -p inspection/extracted
+          unzip -Z1 Spotify_edit.zip > inspection/archive-files.txt
+          unzip -q Spotify_edit.zip -d inspection/extracted
+          {
+            echo "Archive: Spotify_edit.zip"
+            echo "File count:"
+            wc -l < inspection/archive-files.txt
+            echo
+            echo "First 300 entries:"
+            head -n 300 inspection/archive-files.txt
+            echo
+            echo "Android indicators:"
+            grep -Ei '(^|/)(AndroidManifest.xml|build.gradle|build.gradle.kts|settings.gradle|resources.arsc|classes[0-9]*.dex|apktool.yml|strings.xml)$' inspection/archive-files.txt | head -n 200 || true
+            echo
+            echo "Branding string matches:"
+            grep -RInaI -E 'Mundo[[:space:]_-]*Perfecto|Crisan6073' inspection/extracted \
+              --exclude='*.png' --exclude='*.jpg' --exclude='*.jpeg' --exclude='*.webp' \
+              --exclude='*.mp3' --exclude='*.mp4' --exclude='*.so' --exclude='*.dex' \
+              --exclude='*.arsc' --exclude='*.ttf' --exclude='*.otf' || true
+          } | tee inspection/report.txt
+      - name: Upload inspection report
+        uses: actions/upload-artifact@v4
+        with:
+          name: apkron-branding-inspection
+          path: |
+            inspection/report.txt
+            inspection/archive-files.txt
+          retention-days: 7
