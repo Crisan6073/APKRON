@@ -157,8 +157,25 @@ export default {
             "User-Agent": "APKRON"
           }
         });
-        if (!releasesResponse.ok) return cors(request, env, json({ error: "Could not read private GitHub releases" }, 502));
+        if (!releasesResponse.ok) {
+          const upstreamBody = await releasesResponse.text().catch(() => "");
+          let upstreamMessage = "";
+          try {
+            const parsed = JSON.parse(upstreamBody) as { message?: string };
+            upstreamMessage = parsed.message || "";
+          } catch {
+            upstreamMessage = upstreamBody.slice(0, 180);
+          }
+          return cors(request, env, json({
+            error: "GitHub Releases request failed",
+            githubStatus: releasesResponse.status,
+            githubMessage: upstreamMessage || "No additional details",
+            repositoryConfigured: !!env.GITHUB_RELEASES_REPO,
+            tokenConfigured: !!env.GITHUB_RELEASES_TOKEN
+          }, 502));
+        }
         const releases = await releasesResponse.json() as Array<{ tag_name?: string; name?: string; assets?: Array<{ id: number; name: string; size: number; content_type?: string }> }>;
+        if (!Array.isArray(releases)) return cors(request, env, json({ error: "GitHub returned an unexpected Releases response" }, 502));
         const assets = releases.flatMap(release => (release.assets || [])
           .filter(asset => asset.name.toLowerCase().endsWith(".apk"))
           .map(asset => ({ id: asset.id, name: asset.name, size: asset.size, release: release.name || release.tag_name || "" })));
