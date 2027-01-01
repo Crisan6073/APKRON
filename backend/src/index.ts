@@ -1,6 +1,7 @@
 export interface Env {
   DB: D1Database;
-  APK_BUCKET: R2Bucket;
+  GITHUB_RELEASES_TOKEN: string;
+  GITHUB_RELEASES_REPO: string;
   ADMIN_TOKEN: string;
   ALLOWED_ORIGIN?: string;
 }
@@ -95,14 +96,25 @@ export default {
         const app = await env.DB.prepare("SELECT name, version, r2_key FROM apps WHERE slug = ? AND published = 1")
           .bind(downloadMatch[1]).first<any>();
         if (!app) return cors(request, env, json({ error: "App not found" }, 404));
-        const object = await env.APK_BUCKET.get(app.r2_key);
-        if (!object) return cors(request, env, json({ error: "APK file unavailable" }, 404));
+        const assetId = Number(app.r2_key);
+        if (!Number.isSafeInteger(assetId) || assetId <= 0) return cors(request, env, json({ error: "Invalid release asset configuration" }, 500));
+        const upstream = await fetch(`https://api.github.com/repos/${env.GITHUB_RELEASES_REPO}/releases/assets/${assetId}`, {
+          headers: {
+            "Authorization": `Bearer ${env.GITHUB_RELEASES_TOKEN}`,
+            "Accept": "application/octet-stream",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "APKRON"
+          },
+          redirect: "follow"
+        });
+        if (!upstream.ok || !upstream.body) return cors(request, env, json({ error: "APK release asset unavailable" }, 502));
         const headers = new Headers();
-        object.writeHttpMetadata(headers);
         headers.set("Content-Type", "application/vnd.android.package-archive");
         headers.set("Content-Disposition", `attachment; filename="${downloadMatch[1]}-${app.version}.apk"`);
         headers.set("Cache-Control", "private, no-store");
-        return cors(request, env, new Response(object.body, { headers }));
+        const length = upstream.headers.get("Content-Length");
+        if (length) headers.set("Content-Length", length);
+        return cors(request, env, new Response(upstream.body, { headers }));
       }
 
       if (path.startsWith("/admin/") && !admin(request, env)) return cors(request, env, json({ error: "Unauthorized" }, 401));
@@ -139,19 +151,29 @@ export default {
       if (request.method === "POST" && path === "/admin/apps") {
         const body = await request.json() as any;
         if (body.rightsConfirmed !== true || body.policyConfirmed !== true) return cors(request, env, json({ error: "Confirm distribution rights and APKRON content policy compliance" }, 400));
-        const required = ["slug", "name", "description", "category", "version", "r2Key"];
+        const required = ["slug", "name", "description", "category", "version", "releaseAssetId"];
         if (required.some(k => typeof body[k] !== "string" || !body[k].trim())) return cors(request, env, json({ error: "Missing required app fields" }, 400));
-        if (!/^[a-zA-Z0-9_-]{2,64}$/.test(body.slug) || !/^apks\/[a-zA-Z0-9_./-]{1,175}$/.test(body.r2Key) || body.r2Key.includes("..")) return cors(request, env, json({ error: "Invalid slug or R2 key (use apks/...)" }, 400));
+        if (!/^[a-zA-Z0-9_-]{2,64}$/.test(body.slug) || !/^\d{1,15}$/.test(String(body.releaseAssetId))) return cors(request, env, json({ error: "Invalid slug or GitHub release asset ID" }, 400));
         if (!/^[A-Za-z0-9.+_-]{1,32}$/.test(body.version)) return cors(request, env, json({ error: "Invalid version format" }, 400));
         const declaredSize = Number(body.sizeBytes ?? 0);
         if (!Number.isSafeInteger(declaredSize) || declaredSize < 0) return cors(request, env, json({ error: "Invalid file size" }, 400));
         if (body.iconUrl && (typeof body.iconUrl !== "string" || !body.iconUrl.startsWith("https://"))) return cors(request, env, json({ error: "Icon URL must use HTTPS" }, 400));
-        const storedObject = await env.APK_BUCKET.head(body.r2Key);
-        if (!storedObject) return cors(request, env, json({ error: "Upload the APK to R2 before publishing it" }, 409));
-        const sizeBytes = declaredSize > 0 ? declaredSize : storedObject.size;
+        const assetId = Number(body.releaseAssetId);
+        const assetResponse = await fetch(`https://api.github.com/repos/${env.GITHUB_RELEASES_REPO}/releases/assets/${assetId}`, {
+          headers: {
+            "Authorization": `Bearer ${env.GITHUB_RELEASES_TOKEN}`,
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "APKRON"
+          }
+        });
+        if (!assetResponse.ok) return cors(request, env, json({ error: "GitHub release asset not found or not accessible" }, 409));
+        const asset = await assetResponse.json() as { size?: number; name?: string; content_type?: string };
+        if (!asset.name?.toLowerCase().endsWith(".apk")) return cors(request, env, json({ error: "The selected GitHub release asset must be an APK" }, 400));
+        const sizeBytes = declaredSize > 0 ? declaredSize : Number(asset.size || 0);
         await env.DB.prepare(
           "INSERT INTO apps (slug,name,description,category,version,size_bytes,icon_url,r2_key,published,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(slug) DO UPDATE SET name=excluded.name,description=excluded.description,category=excluded.category,version=excluded.version,size_bytes=excluded.size_bytes,icon_url=excluded.icon_url,r2_key=excluded.r2_key,published=excluded.published,updated_at=excluded.updated_at"
-        ).bind(body.slug, body.name.trim(), body.description.trim(), body.category.trim(), body.version, sizeBytes, body.iconUrl || null, body.r2Key, body.published === false ? 0 : 1, Math.floor(Date.now()/1000)).run();
+        ).bind(body.slug, body.name.trim(), body.description.trim(), body.category.trim(), body.version, sizeBytes, body.iconUrl || null, String(assetId), body.published === false ? 0 : 1, Math.floor(Date.now()/1000)).run();
         return cors(request, env, json({ ok: true }));
       }
 
@@ -160,19 +182,7 @@ export default {
         return cors(request, env, json({ apps: results || [] }));
       }
 
-      if (request.method === "POST" && path.startsWith("/admin/upload/")) {
-        let key: string;
-        try { key = decodeURIComponent(path.slice("/admin/upload/".length)); }
-        catch { return cors(request, env, json({ error: "Invalid object key encoding" }, 400)); }
-        if (!key.startsWith("apks/") || !/^[a-zA-Z0-9_./-]{1,180}$/.test(key) || key.includes("..")) return cors(request, env, json({ error: "Invalid object key; use apks/..." }, 400));
-        const type = request.headers.get("Content-Type") || "";
-        if (!type.includes("application/vnd.android.package-archive") && !type.includes("application/octet-stream")) return cors(request, env, json({ error: "Send an APK file as binary" }, 415));
-        const length = Number(request.headers.get("Content-Length") || 0);
-        if (length > 100 * 1024 * 1024) return cors(request, env, json({ error: "APK exceeds 100 MB limit" }, 413));
-        if (!request.body) return cors(request, env, json({ error: "APK body is empty" }, 400));
-        await env.APK_BUCKET.put(key, request.body, { httpMetadata: { contentType: "application/vnd.android.package-archive" } });
-        return cors(request, env, json({ ok: true, key }));
-      }
+
 
       return cors(request, env, json({ error: "Not found" }, 404));
     } catch (error) {
