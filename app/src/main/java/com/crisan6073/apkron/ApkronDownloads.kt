@@ -1,0 +1,126 @@
+package com.crisan6073.apkron
+
+import android.app.DownloadManager
+import android.content.Context
+import android.database.Cursor
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+
+internal object ApkronDownloads {
+    data class Result(val fileName: String, val alreadyHandled: Boolean)
+
+    private fun fileName(app: AppItem): String {
+        val extension = app.fileName.substringAfterLast('.', "").lowercase()
+            .takeIf { it == "apk" || it == "xapk" } ?: "apk"
+        val base = app.name.trim()
+            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            .trim()
+            .ifBlank { app.slug }
+        val version = app.version.trim().replace(Regex("[^A-Za-z0-9._-]"), "_")
+        return "$base-v$version.$extension"
+    }
+
+    private fun marker(app: AppItem) = "APKRON:" + app.slug + ":" + app.version
+
+    fun enqueue(context: Context, app: AppItem, license: String): Result {
+        val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        val expectedName = fileName(app)
+        val expectedMarker = marker(app)
+        val existing = manager.query(DownloadManager.Query()).use { cursor ->
+            findDownload(cursor) { c ->
+                c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_DESCRIPTION)) == expectedMarker
+            }
+        }
+        if (existing != null) {
+            val (status, localUri) = existing
+            if (status == DownloadManager.STATUS_PENDING ||
+                status == DownloadManager.STATUS_RUNNING ||
+                status == DownloadManager.STATUS_PAUSED
+            ) return Result(expectedName, true)
+            if (status == DownloadManager.STATUS_SUCCESSFUL && localUri != null && uriExists(context, localUri)) {
+                return Result(expectedName, true)
+            }
+        }
+
+        val url = BuildConfig.API_BASE_URL.trimEnd('/') + "/api/apps/" + Uri.encode(app.slug) + "/download"
+        val request = DownloadManager.Request(Uri.parse(url))
+            .setTitle(app.name)
+            .setDescription(expectedMarker)
+            .setMimeType(if (expectedName.endsWith(".xapk", true)) "application/octet-stream" else "application/vnd.android.package-archive")
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, expectedName)
+            .addRequestHeader("X-License-Key", license)
+            .setAllowedOverMetered(true)
+            .setAllowedOverRoaming(false)
+        val id = manager.enqueue(request)
+        if (id <= 0L) throw IllegalStateException("Android could not start the download.")
+        return Result(expectedName, false)
+    }
+
+    fun findLatest(context: Context, app: AppItem): Uri? {
+        val expectedName = fileName(app)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val projection = arrayOf(
+                MediaStore.MediaColumns._ID,
+                MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.RELATIVE_PATH,
+                MediaStore.MediaColumns.DATE_MODIFIED
+            )
+            context.contentResolver.query(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                projection,
+                MediaStore.MediaColumns.DISPLAY_NAME + " = ?",
+                arrayOf(expectedName),
+                MediaStore.MediaColumns.DATE_MODIFIED + " DESC"
+            )?.use { cursor ->
+                val idColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                val pathColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
+                while (cursor.moveToNext()) {
+                    val path = cursor.getString(pathColumn).orEmpty()
+                    if (path == Environment.DIRECTORY_DOWNLOADS + "/" || path == Environment.DIRECTORY_DOWNLOADS) {
+                        val id = cursor.getLong(idColumn)
+                        return Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id.toString())
+                    }
+                }
+            }
+        }
+
+        val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        return manager.query(DownloadManager.Query()).use { cursor ->
+            var newestUri: Uri? = null
+            var newestTime = Long.MIN_VALUE
+            while (cursor.moveToNext()) {
+                val title = cursor.getString(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE))
+                val description = cursor.getString(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_DESCRIPTION))
+                val status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                if (title != app.name || description != marker(app) || status != DownloadManager.STATUS_SUCCESSFUL) continue
+                val local = cursor.getString(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI)) ?: continue
+                val uri = Uri.parse(local)
+                val modifiedColumn = cursor.getColumnIndex("last_modified_timestamp")
+                val modified = if (modifiedColumn >= 0) cursor.getLong(modifiedColumn) else 0L
+                if (modified >= newestTime && uriExists(context, uri)) {
+                    newestTime = modified
+                    newestUri = uri
+                }
+            }
+            newestUri
+        }
+    }
+
+    private fun uriExists(context: Context, uri: Uri): Boolean = runCatching {
+        context.contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
+    }.getOrDefault(false)
+
+    private fun findDownload(cursor: Cursor, predicate: (Cursor) -> Boolean): Pair<Int, Uri?>? {
+        while (cursor.moveToNext()) {
+            if (!predicate(cursor)) continue
+            val status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+            val localIndex = cursor.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)
+            val local = if (localIndex >= 0) cursor.getString(localIndex) else null
+            return status to local?.let(Uri::parse)
+        }
+        return null
+    }
+}
