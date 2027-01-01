@@ -98,6 +98,22 @@ export default {
         if (!app) return cors(request, env, json({ error: "App not found" }, 404));
         const assetId = Number(app.r2_key);
         if (!Number.isSafeInteger(assetId) || assetId <= 0) return cors(request, env, json({ error: "Invalid release asset configuration" }, 500));
+        const assetMetadataResponse = await fetch(`https://api.github.com/repos/${env.GITHUB_RELEASES_REPO}/releases/assets/${assetId}`, {
+          headers: {
+            "Authorization": `Bearer ${env.GITHUB_RELEASES_TOKEN}`,
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "APKRON"
+          }
+        });
+        if (!assetMetadataResponse.ok) return cors(request, env, json({ error: "GitHub release asset metadata unavailable" }, 502));
+        const assetMetadata = await assetMetadataResponse.json() as { name?: string };
+        const originalFileName = String(assetMetadata.name || "");
+        if (!/\.(apk|xapk)$/i.test(originalFileName)) {
+          return cors(request, env, json({ error: "The selected release asset is not an APK or XAPK" }, 409));
+        }
+        const fileName = originalFileName.replace(/[^a-zA-Z0-9._-]/g, "_");
+        const isXapk = fileName.toLowerCase().endsWith(".xapk");
         const upstream = await fetch(`https://api.github.com/repos/${env.GITHUB_RELEASES_REPO}/releases/assets/${assetId}`, {
           headers: {
             "Authorization": `Bearer ${env.GITHUB_RELEASES_TOKEN}`,
@@ -107,10 +123,8 @@ export default {
           },
           redirect: "follow"
         });
-        if (!upstream.ok || !upstream.body) return cors(request, env, json({ error: "APK release asset unavailable" }, 502));
+        if (!upstream.ok || !upstream.body) return cors(request, env, json({ error: "GitHub release asset unavailable" }, 502));
         const headers = new Headers();
-        const fileName = String(app.file_name || `${downloadMatch[1]}-${app.version}.apk`).replace(/[^a-zA-Z0-9._-]/g, "_");
-        const isXapk = fileName.toLowerCase().endsWith(".xapk");
         headers.set("Content-Type", isXapk ? "application/octet-stream" : "application/vnd.android.package-archive");
         headers.set("Content-Disposition", `attachment; filename="${fileName}"`);
         headers.set("Cache-Control", "private, no-store");
