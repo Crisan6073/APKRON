@@ -48,6 +48,7 @@ data class AppItem(
     val description: String,
     val version: String,
     val sizeBytes: Long,
+    val fileName: String,
     val iconUrl: String?
 ) {
     val sizeLabel: String
@@ -82,6 +83,7 @@ private object ApkronApi {
                         description = item.optString("description"),
                         version = item.optString("version", "1.0.0"),
                         sizeBytes = item.optLong("size_bytes", 0L),
+                        fileName = item.optString("file_name", "").takeIf { it.isNotBlank() && it != "null" } ?: "${item.optString("slug")}.apk",
                         iconUrl = item.optString("icon_url").takeIf { it.isNotBlank() && it != "null" }
                     )
                 )
@@ -94,9 +96,9 @@ private object ApkronApi {
         val request = DownloadManager.Request(Uri.parse(url))
             .setTitle(app.name)
             .setDescription("Downloading from APKRON")
-            .setMimeType("application/vnd.android.package-archive")
+            .setMimeType(if (app.fileName.endsWith(".xapk", ignoreCase = true)) "application/octet-stream" else "application/vnd.android.package-archive")
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "${app.slug}-${app.version}.apk")
+            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, app.fileName)
             .addRequestHeader("X-License-Key", license)
             .setAllowedOverMetered(true)
             .setAllowedOverRoaming(false)
