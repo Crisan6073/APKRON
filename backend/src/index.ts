@@ -144,7 +144,7 @@ export default {
 
       if (request.method === "POST" && path === "/admin/apps") {
         const body = await request.json() as any;
-        if (body.rightsConfirmed !== true) return cors(request, env, json({ error: "Confirm you own or are authorized to distribute this APK" }, 400));
+        if (body.rightsConfirmed !== true || body.policyConfirmed !== true) return cors(request, env, json({ error: "Confirm distribution rights and APKRON content policy compliance" }, 400));
         const required = ["slug", "name", "description", "category", "version", "r2Key"];
         if (required.some(k => typeof body[k] !== "string" || !body[k].trim())) return cors(request, env, json({ error: "Missing required app fields" }, 400));
         if (!/^[a-zA-Z0-9_-]{2,64}$/.test(body.slug) || !/^apks\/[a-zA-Z0-9_./-]{1,175}$/.test(body.r2Key) || body.r2Key.includes("..")) return cors(request, env, json({ error: "Invalid slug or R2 key (use apks/...)" }, 400));
