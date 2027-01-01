@@ -49,12 +49,6 @@ async function activeLicense(key: string, env: Env): Promise<LicenseRow | null> 
   if (row.expires_at && row.expires_at <= now) return null;
   return row;
 }
-async function requireLicense(request: Request, env: Env) {
-  const key = request.headers.get("X-License-Key") || (await request.json().catch(() => ({})) as any).license;
-  if (typeof key !== "string" || key.length < 8) return null;
-  return activeLicense(key, env);
-}
-
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     if (request.method === "OPTIONS") return cors(request, env, new Response(null, { status: 204 }));
