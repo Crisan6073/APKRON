@@ -148,6 +148,23 @@ export default {
         return cors(request, env, json({ ok: true }));
       }
 
+      if (request.method === "GET" && path === "/admin/release-assets") {
+        const releasesResponse = await fetch(`https://api.github.com/repos/${env.GITHUB_RELEASES_REPO}/releases?per_page=100`, {
+          headers: {
+            "Authorization": `Bearer ${env.GITHUB_RELEASES_TOKEN}`,
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "APKRON"
+          }
+        });
+        if (!releasesResponse.ok) return cors(request, env, json({ error: "Could not read private GitHub releases" }, 502));
+        const releases = await releasesResponse.json() as Array<{ tag_name?: string; name?: string; assets?: Array<{ id: number; name: string; size: number; content_type?: string }> }>;
+        const assets = releases.flatMap(release => (release.assets || [])
+          .filter(asset => asset.name.toLowerCase().endsWith(".apk"))
+          .map(asset => ({ id: asset.id, name: asset.name, size: asset.size, release: release.name || release.tag_name || "" })));
+        return cors(request, env, json({ assets }));
+      }
+
       if (request.method === "POST" && path === "/admin/apps") {
         const body = await request.json() as any;
         if (body.rightsConfirmed !== true || body.policyConfirmed !== true) return cors(request, env, json({ error: "Confirm distribution rights and APKRON content policy compliance" }, 400));
