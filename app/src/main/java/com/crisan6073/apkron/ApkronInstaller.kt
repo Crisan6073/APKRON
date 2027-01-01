@@ -1,6 +1,6 @@
 package com.crisan6073.apkron
 
-import android.app.PackageInstaller
+import android.content.pm.PackageInstaller
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
