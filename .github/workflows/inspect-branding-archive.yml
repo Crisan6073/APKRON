@@ -1,4 +1,4 @@
-name: Inspect APKRON branding archive
+name: Inspect and rebrand APKRON resource archive
 
 on:
   push:
@@ -10,50 +10,63 @@ permissions:
   contents: read
 
 jobs:
-  inspect:
+  rebrand-resources:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Inspect ZIP structure and branding references
+      - name: Extract and replace branding in Android resources
         shell: bash
         run: |
           set -euo pipefail
           test -f Spotify_edit.zip || { echo "Spotify_edit.zip not found"; exit 1; }
-          mkdir -p inspection
-          unzip -Z1 Spotify_edit.zip > inspection/archive-files.txt
-          {
-            echo "Archive: Spotify_edit.zip"
-            echo
-            echo "File count:"
-            wc -l < inspection/archive-files.txt
-            echo
-            echo "First 250 entries:"
-            head -n 250 inspection/archive-files.txt
-            echo
-            echo "Likely Android project / package indicators:"
-            grep -Ei '(^|/)(AndroidManifest.xml|build.gradle|build.gradle.kts|settings.gradle|res/|resources.arsc|classes[0-9]*.dex|apktool.yml|strings.xml|.*\.iml)$' inspection/archive-files.txt | head -n 200 || true
-          } > inspection/report.txt
+          mkdir -p work/original work/rebranded
+          unzip -q Spotify_edit.zip -d work/original
 
-          mkdir -p inspection/extracted
-          unzip -q Spotify_edit.zip -d inspection/extracted
-          {
-            echo
-            echo "Branding string matches (text files):"
-            grep -RInaI -E 'Mundo[[:space:]_-]*Perfecto|Crisan6073' inspection/extracted \
-              --exclude='*.png' --exclude='*.jpg' --exclude='*.jpeg' --exclude='*.webp' \
-              --exclude='*.mp3' --exclude='*.mp4' --exclude='*.so' --exclude='*.dex' \
-              --exclude='*.arsc' --exclude='*.ttf' --exclude='*.otf' || true
-          } >> inspection/report.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
 
-          cat inspection/report.txt
+          root = Path("work/original")
+          patterns = [
+              (re.compile(r"Mundo\\s*Perfecto\\s*Mods", re.IGNORECASE), "APKRON"),
+              (re.compile(r"MundoPerfecto", re.IGNORECASE), "APKRON"),
+              (re.compile(r"Mundo\\s+Perfecto", re.IGNORECASE), "APKRON"),
+              (re.compile(r"Crisan6073", re.IGNORECASE), "APKRON"),
+          ]
+          changed = []
+          for path in root.rglob("*"):
+              if not path.is_file():
+                  continue
+              try:
+                  data = path.read_text(encoding="utf-8")
+              except (UnicodeDecodeError, OSError):
+                  continue
+              updated = data
+              for pattern, replacement in patterns:
+                  updated = pattern.sub(replacement, updated)
+              if updated != data:
+                  path.write_text(updated, encoding="utf-8")
+                  changed.append(str(path.relative_to(root)))
+          print("Modified text resources:")
+          print("\\n".join(changed) if changed else "No text resources changed")
+          print(f"Total files modified: {len(changed)}")
+          if not changed:
+              raise SystemExit("No branding references were modified; stopping to avoid producing a misleading artifact.")
+          PY
 
-      - name: Upload inspection report
+          mkdir -p output
+          cd work/original
+          zip -qr ../../output/Spotify_APKRON_resources.zip .
+          cd ../..
+          echo "Remaining old branding matches (should be empty):"
+          grep -RInaI -E 'Mundo[[:space:]_-]*Perfecto|Crisan6073' work/original || true
+          echo "Created output/Spotify_APKRON_resources.zip"
+
+      - name: Upload rebranded resource archive
         uses: actions/upload-artifact@v4
         with:
-          name: apkron-branding-inspection
-          path: |
-            inspection/report.txt
-            inspection/archive-files.txt
+          name: Spotify-APKRON-rebranded-resources
+          path: output/Spotify_APKRON_resources.zip
+          if-no-files-found: error
           retention-days: 7
