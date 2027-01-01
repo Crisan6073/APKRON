@@ -7,18 +7,21 @@
 - R2: APK binary objects
 - Static Cloudflare Pages site: admin panel in `../admin`
 
-## Deploy the API
+## One-time Cloudflare setup
 
-1. In Cloudflare, create a D1 database named `apkron-db`.
-2. Create an R2 bucket named `apkron-apks`.
-3. Copy the D1 database ID into `wrangler.toml` at `database_id`.
-4. Install dependencies from this folder: `npm install`.
-5. Apply the schema: `npx wrangler d1 migrations apply apkron-db --remote`.
-6. Set a long random admin secret: `npx wrangler secret put ADMIN_TOKEN`.
-7. Deploy: `npm run deploy`.
-8. Test `GET https://YOUR-WORKER-URL/api/health`.
+1. Create a Cloudflare D1 database named `apkron-db`.
+2. Copy its database ID into `wrangler.toml` at `database_id`.
+3. Create an R2 bucket named `apkron-apks`.
+4. Create a Cloudflare API token for deployment. Use a custom account-scoped token with Workers Editor and D1 Edit permissions. Restrict it to the account that owns this project.
+5. Create a strong, unique admin secret (at least 32 random bytes). Never reuse a password.
+6. In GitHub, open this repository's Settings → Secrets and variables → Actions, then add:
+   - `CLOUDFLARE_API_TOKEN`: the Cloudflare API token
+   - `CLOUDFLARE_ACCOUNT_ID`: the Cloudflare account ID
+   - `APKRON_ADMIN_TOKEN`: the strong admin secret
+7. Open GitHub Actions → **Deploy APKRON to Cloudflare** → **Run workflow**. This workflow applies D1 migrations, sets the Worker secret, and deploys the API.
+8. Test `GET https://apkron-api.<your-subdomain>.workers.dev/api/health`.
 
-Do not put the admin token in source code, GitHub, or the Android app.
+Do not put API tokens or the admin secret in source code, the Android app, or ordinary chat messages.
 
 ## Deploy the admin panel
 
@@ -28,14 +31,16 @@ Create a Cloudflare Pages project connected to this repository:
 - Build command: leave empty
 - Build output directory: `.`
 
-Open the Pages URL, enter the Worker URL and the admin token. Restrict access to the admin site using Cloudflare Access before using it with real customers. Configure the Worker `ALLOWED_ORIGIN` variable to the exact admin Pages origin rather than `*`.
+Open the Pages URL, enter the Worker URL and the admin token. Restrict the admin site using Cloudflare Access before using it with real customers. Configure the Worker `ALLOWED_ORIGIN` variable to the exact admin Pages origin rather than `*`.
 
 ## Create and publish an app
 
-1. Upload the APK in the admin panel to an R2 key such as `apks/example.apk`.
-2. Register the app using the exact same R2 key.
-3. Check the app appears under published apps.
-4. Generate a license key and provide it privately to the customer.
+1. Confirm the APK is yours or that you have explicit redistribution permission.
+2. Inspect the APK's package name, signing certificate, version, requested permissions, and SHA-256 hash.
+3. Upload the APK in the admin panel to an R2 key such as `apks/example.apk`.
+4. Register the app using the exact same R2 key and confirm both policy checkboxes.
+5. Check the app appears in the catalog.
+6. Generate a license key and provide it privately to the customer.
 
 ## API routes
 
@@ -50,7 +55,7 @@ Admin (Bearer token):
 - `GET /admin/licenses`
 - `POST /admin/licenses/:id/revoke`
 - `GET /admin/apps`
-- `POST /admin/apps` JSON: `slug,name,description,category,version,r2Key` and optional `sizeBytes,iconUrl,published`
+- `POST /admin/apps` JSON: `slug,name,description,category,version,r2Key,rightsConfirmed,policyConfirmed` and optional `sizeBytes,iconUrl,published`
 - `POST /admin/upload/:r2Key` binary APK body
 
 ## License rules
@@ -69,6 +74,8 @@ Admin (Bearer token):
 - Set ALLOWED_ORIGIN to the admin site's exact origin.
 - Use HTTPS only.
 - Upload only APKs you own or are explicitly authorized to redistribute.
+- Follow `../docs/CONTENT_POLICY.md`.
 - Verify each APK's package name, signing certificate, version, requested permissions, and SHA-256 hash before publishing.
 - Test with a non-production key before accepting customers.
 - Add rate limiting, audit logging, and device/account binding before scaling.
+- Review the privacy and terms drafts in `../docs/` before public launch.
