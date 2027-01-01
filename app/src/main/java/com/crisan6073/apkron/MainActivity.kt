@@ -93,16 +93,25 @@ private object ApkronApi {
 
     fun download(context: Context, app: AppItem, license: String) {
         val url = BASE_URL.trimEnd('/') + "/api/apps/${Uri.encode(app.slug)}/download"
+        // Give DownloadManager an explicit public Downloads destination.
+        // Without it, some emulator images accept the request but do not expose
+        // the resulting file in the user's Downloads collection.
+        val requestedName = app.fileName.ifBlank { "${app.slug}-${app.version}.apk" }
+        val safeFileName = requestedName.substringAfterLast('/').substringAfterLast('\\\\')
+            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            .let { if (it.endsWith(".apk", true) || it.endsWith(".xapk", true)) it else "$it.apk" }
         val request = DownloadManager.Request(Uri.parse(url))
             .setTitle(app.name)
             .setDescription("Downloading from APKRON")
-            .setMimeType(if (app.fileName.endsWith(".xapk", ignoreCase = true)) "application/octet-stream" else "application/vnd.android.package-archive")
+            .setMimeType(if (safeFileName.endsWith(".xapk", ignoreCase = true)) "application/octet-stream" else "application/vnd.android.package-archive")
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeFileName)
             .addRequestHeader("X-License-Key", license)
             .setAllowedOverMetered(true)
             .setAllowedOverRoaming(false)
         val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        manager.enqueue(request)
+        val downloadId = manager.enqueue(request)
+        if (downloadId <= 0L) throw IllegalStateException("Android no pudo iniciar la descarga.")
     }
 
     private suspend fun request(
