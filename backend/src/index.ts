@@ -83,7 +83,7 @@ export default {
         const license = await activeLicense(key, env);
         if (!license || !license.activated_at) return cors(request, env, json({ error: "Active license required" }, 403));
         const { results } = await env.DB.prepare(
-          "SELECT id, slug, name, description, category, version, size_bytes, icon_url, updated_at FROM apps WHERE published = 1 ORDER BY updated_at DESC"
+          "SELECT id, slug, name, description, category, version, size_bytes, icon_url, file_name, updated_at FROM apps WHERE published = 1 ORDER BY updated_at DESC"
         ).all();
         return cors(request, env, json({ apps: results || [] }));
       }
@@ -93,7 +93,7 @@ export default {
         const key = request.headers.get("X-License-Key") || url.searchParams.get("license") || "";
         const license = await activeLicense(key, env);
         if (!license || !license.activated_at) return cors(request, env, json({ error: "Active license required" }, 403));
-        const app = await env.DB.prepare("SELECT name, version, r2_key FROM apps WHERE slug = ? AND published = 1")
+        const app = await env.DB.prepare("SELECT name, version, r2_key, file_name FROM apps WHERE slug = ? AND published = 1")
           .bind(downloadMatch[1]).first<any>();
         if (!app) return cors(request, env, json({ error: "App not found" }, 404));
         const assetId = Number(app.r2_key);
@@ -109,8 +109,10 @@ export default {
         });
         if (!upstream.ok || !upstream.body) return cors(request, env, json({ error: "APK release asset unavailable" }, 502));
         const headers = new Headers();
-        headers.set("Content-Type", "application/vnd.android.package-archive");
-        headers.set("Content-Disposition", `attachment; filename="${downloadMatch[1]}-${app.version}.apk"`);
+        const fileName = String(app.file_name || `${downloadMatch[1]}-${app.version}.apk`).replace(/[^a-zA-Z0-9._-]/g, "_");
+        const isXapk = fileName.toLowerCase().endsWith(".xapk");
+        headers.set("Content-Type", isXapk ? "application/octet-stream" : "application/vnd.android.package-archive");
+        headers.set("Content-Disposition", `attachment; filename="${fileName}"`);
         headers.set("Cache-Control", "private, no-store");
         const length = upstream.headers.get("Content-Length");
         if (length) headers.set("Content-Length", length);
@@ -177,7 +179,7 @@ export default {
         const releases = await releasesResponse.json() as Array<{ tag_name?: string; name?: string; assets?: Array<{ id: number; name: string; size: number; content_type?: string }> }>;
         if (!Array.isArray(releases)) return cors(request, env, json({ error: "GitHub returned an unexpected Releases response" }, 502));
         const assets = releases.flatMap(release => (release.assets || [])
-          .filter(asset => asset.name.toLowerCase().endsWith(".apk"))
+          .filter(asset => /\.(apk|xapk)$/i.test(asset.name))
           .map(asset => ({ id: asset.id, name: asset.name, size: asset.size, release: release.name || release.tag_name || "" })));
         return cors(request, env, json({ assets }));
       }
@@ -203,11 +205,11 @@ export default {
         });
         if (!assetResponse.ok) return cors(request, env, json({ error: "GitHub release asset not found or not accessible" }, 409));
         const asset = await assetResponse.json() as { size?: number; name?: string; content_type?: string };
-        if (!asset.name?.toLowerCase().endsWith(".apk")) return cors(request, env, json({ error: "The selected GitHub release asset must be an APK" }, 400));
+        if (!asset.name || !/\.(apk|xapk)$/i.test(asset.name)) return cors(request, env, json({ error: "The selected GitHub release asset must be an APK or XAPK" }, 400));
         const sizeBytes = declaredSize > 0 ? declaredSize : Number(asset.size || 0);
         await env.DB.prepare(
-          "INSERT INTO apps (slug,name,description,category,version,size_bytes,icon_url,r2_key,published,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(slug) DO UPDATE SET name=excluded.name,description=excluded.description,category=excluded.category,version=excluded.version,size_bytes=excluded.size_bytes,icon_url=excluded.icon_url,r2_key=excluded.r2_key,published=excluded.published,updated_at=excluded.updated_at"
-        ).bind(body.slug, body.name.trim(), body.description.trim(), body.category.trim(), body.version, sizeBytes, body.iconUrl || null, String(assetId), body.published === false ? 0 : 1, Math.floor(Date.now()/1000)).run();
+          "INSERT INTO apps (slug,name,description,category,version,size_bytes,icon_url,r2_key,file_name,published,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(slug) DO UPDATE SET name=excluded.name,description=excluded.description,category=excluded.category,version=excluded.version,size_bytes=excluded.size_bytes,icon_url=excluded.icon_url,r2_key=excluded.r2_key,file_name=excluded.file_name,published=excluded.published,updated_at=excluded.updated_at"
+        ).bind(body.slug, body.name.trim(), body.description.trim(), body.category.trim(), body.version, sizeBytes, body.iconUrl || null, String(assetId), asset.name, body.published === false ? 0 : 1, Math.floor(Date.now()/1000)).run();
         return cors(request, env, json({ ok: true }));
       }
 
