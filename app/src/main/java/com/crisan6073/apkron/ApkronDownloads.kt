@@ -91,7 +91,8 @@ internal object ApkronDownloads {
                     val path = cursor.getString(pathColumn).orEmpty()
                     if (path == Environment.DIRECTORY_DOWNLOADS + "/" || path == Environment.DIRECTORY_DOWNLOADS) {
                         val id = cursor.getLong(idColumn)
-                        return Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id.toString())
+                        val uri = Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id.toString())
+                        if (uriExists(context, uri)) return uri
                     }
                 }
             }
