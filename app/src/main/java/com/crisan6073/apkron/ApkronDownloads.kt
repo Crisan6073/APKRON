@@ -18,8 +18,7 @@ internal object ApkronDownloads {
             .replace(Regex("[\\\\/:*?\"<>|]"), "_")
             .trim()
             .ifBlank { app.slug }
-        val version = app.version.trim().replace(Regex("[^A-Za-z0-9._-]"), "_")
-        return "$base-v$version.$extension"
+        return "$base.$extension"
     }
 
     private fun marker(app: AppItem) = "APKRON:" + app.slug + ":" + app.version
@@ -28,21 +27,31 @@ internal object ApkronDownloads {
         val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val expectedName = fileName(app)
         val expectedMarker = marker(app)
-        val existing = manager.query(DownloadManager.Query()).use { cursor ->
-            findDownload(cursor) { c ->
-                c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_DESCRIPTION)) == expectedMarker
+        val oldIds = mutableListOf<Long>()
+        manager.query(DownloadManager.Query()).use { cursor ->
+            while (cursor.moveToNext()) {
+                val description = cursor.getString(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_DESCRIPTION)).orEmpty()
+                if (!description.startsWith("APKRON:" + app.slug + ":")) continue
+                val id = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_ID))
+                val status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                val localIndex = cursor.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)
+                val local = if (localIndex >= 0) cursor.getString(localIndex) else null
+                val localUri = local?.let(Uri::parse)
+                if (description == expectedMarker) {
+                    if (status == DownloadManager.STATUS_PENDING ||
+                        status == DownloadManager.STATUS_RUNNING ||
+                        status == DownloadManager.STATUS_PAUSED
+                    ) return Result(expectedName, true)
+                    if (status == DownloadManager.STATUS_SUCCESSFUL && localUri != null && uriExists(context, localUri)) {
+                        return Result(expectedName, true)
+                    }
+                } else {
+                    oldIds += id
+                }
             }
         }
-        if (existing != null) {
-            val (status, localUri) = existing
-            if (status == DownloadManager.STATUS_PENDING ||
-                status == DownloadManager.STATUS_RUNNING ||
-                status == DownloadManager.STATUS_PAUSED
-            ) return Result(expectedName, true)
-            if (status == DownloadManager.STATUS_SUCCESSFUL && localUri != null && uriExists(context, localUri)) {
-                return Result(expectedName, true)
-            }
-        }
+        // Keep only one APKRON-managed file per app in Downloads when its version changes.
+        if (oldIds.isNotEmpty()) manager.remove(*oldIds.toLongArray())
 
         val url = BuildConfig.API_BASE_URL.trimEnd('/') + "/api/apps/" + Uri.encode(app.slug) + "/download"
         val request = DownloadManager.Request(Uri.parse(url))
@@ -113,14 +122,4 @@ internal object ApkronDownloads {
         context.contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
     }.getOrDefault(false)
 
-    private fun findDownload(cursor: Cursor, predicate: (Cursor) -> Boolean): Pair<Int, Uri?>? {
-        while (cursor.moveToNext()) {
-            if (!predicate(cursor)) continue
-            val status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
-            val localIndex = cursor.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)
-            val local = if (localIndex >= 0) cursor.getString(localIndex) else null
-            return status to local?.let(Uri::parse)
-        }
-        return null
-    }
 }
