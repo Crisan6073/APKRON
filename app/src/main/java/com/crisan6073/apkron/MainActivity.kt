@@ -96,10 +96,17 @@ private object ApkronApi {
         // Give DownloadManager an explicit public Downloads destination.
         // Without it, some emulator images accept the request but do not expose
         // the resulting file in the user's Downloads collection.
-        val requestedName = app.fileName.ifBlank { "${app.slug}-${app.version}.apk" }
-        val safeFileName = requestedName.substringAfterLast('/').substringAfterLast('\\')
-            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
-            .let { if (it.endsWith(".apk", true) || it.endsWith(".xapk", true)) it else "$it.apk" }
+        // Use the custom app name entered in the admin panel, while taking
+        // the real extension from the selected GitHub release asset.
+        val originalExtension = app.fileName.substringAfterLast('.', "").lowercase()
+            .takeIf { it == "apk" || it == "xapk" } ?: "apk"
+        val customBaseName = app.name.trim()
+            .removeSuffix(".apk").removeSuffix(".APK")
+            .removeSuffix(".xapk").removeSuffix(".XAPK")
+            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            .trim()
+            .ifBlank { app.slug }
+        val safeFileName = "$customBaseName.$originalExtension"
         val request = DownloadManager.Request(Uri.parse(url))
             .setTitle(app.name)
             .setDescription("Downloading from APKRON")
