@@ -1,0 +1,59 @@
+name: Inspect APKRON branding archive
+
+on:
+  push:
+    paths:
+      - "Spotify_edit.zip"
+      - ".github/workflows/inspect-branding-archive.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Inspect ZIP structure and branding references
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f Spotify_edit.zip || { echo "Spotify_edit.zip not found"; exit 1; }
+          mkdir -p inspection
+          unzip -Z1 Spotify_edit.zip > inspection/archive-files.txt
+          {
+            echo "Archive: Spotify_edit.zip"
+            echo
+            echo "File count:"
+            wc -l < inspection/archive-files.txt
+            echo
+            echo "First 250 entries:"
+            head -n 250 inspection/archive-files.txt
+            echo
+            echo "Likely Android project / package indicators:"
+            grep -Ei '(^|/)(AndroidManifest.xml|build.gradle|build.gradle.kts|settings.gradle|res/|resources.arsc|classes[0-9]*.dex|apktool.yml|strings.xml|.*\.iml)$' inspection/archive-files.txt | head -n 200 || true
+          } > inspection/report.txt
+
+          mkdir -p inspection/extracted
+          unzip -q Spotify_edit.zip -d inspection/extracted
+          {
+            echo
+            echo "Branding string matches (text files):"
+            grep -RInaI -E 'Mundo[[:space:]_-]*Perfecto|Crisan6073' inspection/extracted \
+              --exclude='*.png' --exclude='*.jpg' --exclude='*.jpeg' --exclude='*.webp' \
+              --exclude='*.mp3' --exclude='*.mp4' --exclude='*.so' --exclude='*.dex' \
+              --exclude='*.arsc' --exclude='*.ttf' --exclude='*.otf' || true
+          } >> inspection/report.txt
+
+          cat inspection/report.txt
+
+      - name: Upload inspection report
+        uses: actions/upload-artifact@v4
+        with:
+          name: apkron-branding-inspection
+          path: |
+            inspection/report.txt
+            inspection/archive-files.txt
+          retention-days: 7
