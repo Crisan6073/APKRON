@@ -146,10 +146,14 @@ export default {
         const body = await request.json() as any;
         const required = ["slug", "name", "description", "category", "version", "r2Key"];
         if (required.some(k => typeof body[k] !== "string" || !body[k].trim())) return cors(request, env, json({ error: "Missing required app fields" }, 400));
-        if (!/^[a-zA-Z0-9_-]{2,64}$/.test(body.slug) || !/^[a-zA-Z0-9_./-]{1,180}$/.test(body.r2Key)) return cors(request, env, json({ error: "Invalid slug or R2 key" }, 400));
+        if (!/^[a-zA-Z0-9_-]{2,64}$/.test(body.slug) || !/^apks\/[a-zA-Z0-9_./-]{1,175}$/.test(body.r2Key) || body.r2Key.includes("..")) return cors(request, env, json({ error: "Invalid slug or R2 key (use apks/...)" }, 400));
+        if (!/^[A-Za-z0-9.+_-]{1,32}$/.test(body.version)) return cors(request, env, json({ error: "Invalid version format" }, 400));
+        const sizeBytes = Number(body.sizeBytes ?? 0);
+        if (!Number.isSafeInteger(sizeBytes) || sizeBytes < 0) return cors(request, env, json({ error: "Invalid file size" }, 400));
+        if (body.iconUrl && (typeof body.iconUrl !== "string" || !body.iconUrl.startsWith("https://"))) return cors(request, env, json({ error: "Icon URL must use HTTPS" }, 400));
         await env.DB.prepare(
           "INSERT INTO apps (slug,name,description,category,version,size_bytes,icon_url,r2_key,published,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(slug) DO UPDATE SET name=excluded.name,description=excluded.description,category=excluded.category,version=excluded.version,size_bytes=excluded.size_bytes,icon_url=excluded.icon_url,r2_key=excluded.r2_key,published=excluded.published,updated_at=excluded.updated_at"
-        ).bind(body.slug, body.name, body.description, body.category, body.version, Number(body.sizeBytes || 0), body.iconUrl || null, body.r2Key, body.published === false ? 0 : 1, Math.floor(Date.now()/1000)).run();
+        ).bind(body.slug, body.name.trim(), body.description.trim(), body.category.trim(), body.version, sizeBytes, body.iconUrl || null, body.r2Key, body.published === false ? 0 : 1, Math.floor(Date.now()/1000)).run();
         return cors(request, env, json({ ok: true }));
       }
 
@@ -167,6 +171,7 @@ export default {
         if (!type.includes("application/vnd.android.package-archive") && !type.includes("application/octet-stream")) return cors(request, env, json({ error: "Send an APK file as binary" }, 415));
         const length = Number(request.headers.get("Content-Length") || 0);
         if (length > 100 * 1024 * 1024) return cors(request, env, json({ error: "APK exceeds 100 MB limit" }, 413));
+        if (!request.body) return cors(request, env, json({ error: "APK body is empty" }, 400));
         await env.APK_BUCKET.put(key, request.body, { httpMetadata: { contentType: "application/vnd.android.package-archive" } });
         return cors(request, env, json({ ok: true, key }));
       }
