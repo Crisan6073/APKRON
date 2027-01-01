@@ -2,22 +2,28 @@
 
 **ONE LICENSE. EVERY APP.**
 
-APKRON is an Android app-distribution platform with license-based access.
+APKRON is an Android application library with server-validated license access.
 
-## Project status
+## Repository layout
 
-The Android interface is under development. The current repository contains the initial Kotlin/Jetpack Compose screen. Backend activation, catalog delivery, secure APK storage, and the admin panel are not yet connected.
+- `app/`: Android client (Kotlin + Jetpack Compose)
+- `backend/`: Cloudflare Worker API, D1 migration, and R2 integration
+- `admin/`: browser-based administration panel
 
-## Planned architecture
+## Implemented in source
 
-- Android client: Kotlin and Jetpack Compose
-- API: Cloudflare Workers
-- Metadata and licenses: Cloudflare D1
-- APK files: Cloudflare R2
-- Admin panel: web application
+- Android client validates licenses against the Worker API.
+- The first successful activation starts the license duration.
+- The app loads published catalog entries from D1 and downloads APKs through the authenticated API.
+- Admin API can generate and revoke license keys.
+- Admin panel can upload APK files to R2 and register catalog entries.
 
-## License model
+## Deployment still required
 
-Planned durations: 3 days, 7 days, 30 days, 365 days, and lifetime. A time-limited license begins when it is first activated.
+No live Cloudflare resources or credentials are connected from this repository. Before the first real release, create the D1 database and R2 bucket, set the Worker secret, deploy the Worker and admin panel, then set the Worker URL in `app/build.gradle.kts`.
 
-Only distribute APKs that you own or are explicitly authorized to redistribute.
+See `backend/README.md` for the deployment checklist.
+
+## Important
+
+Only distribute APKs that you own or have explicit permission to redistribute. Verify the publisher, signature, permissions, and integrity of each APK before publishing. The current MVP uses license keys without customer accounts or device binding, so a key can be shared; revoke compromised keys from the admin panel.
