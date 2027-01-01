@@ -83,7 +83,7 @@ private object ApkronApi {
                         description = item.optString("description"),
                         version = item.optString("version", "1.0.0"),
                         sizeBytes = item.optLong("size_bytes", 0L),
-                        fileName = item.optString("file_name", "").takeIf { it.isNotBlank() && it != "null" } ?: "${item.optString("slug")}.apk",
+                        fileName = item.optString("file_name", "").takeIf { it.isNotBlank() && it != "null" }.orEmpty(),
                         iconUrl = item.optString("icon_url").takeIf { it.isNotBlank() && it != "null" }
                     )
                 )
@@ -98,7 +98,6 @@ private object ApkronApi {
             .setDescription("Downloading from APKRON")
             .setMimeType(if (app.fileName.endsWith(".xapk", ignoreCase = true)) "application/octet-stream" else "application/vnd.android.package-archive")
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, app.fileName)
             .addRequestHeader("X-License-Key", license)
             .setAllowedOverMetered(true)
             .setAllowedOverRoaming(false)
@@ -418,7 +417,7 @@ private fun AppDetailsScreen(app: AppItem, onBack: () -> Unit, onDownload: () ->
             onClick = onDownload,
             modifier = Modifier.fillMaxWidth().height(52.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Background)
-        ) { Text("DOWNLOAD APK", fontWeight = FontWeight.Bold) }
+        ) { Text("DOWNLOAD FILE", fontWeight = FontWeight.Bold) }
         if (notice != null) {
             Spacer(Modifier.height(12.dp))
             Text(notice, color = Muted, fontSize = 12.sp)
