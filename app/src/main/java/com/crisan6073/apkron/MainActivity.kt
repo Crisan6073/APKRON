@@ -6,8 +6,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import android.os.Bundle
 import android.os.Environment
 import androidx.activity.ComponentActivity
@@ -176,26 +174,13 @@ private fun APKRONApp(preferences: android.content.SharedPreferences) {
     var isLoading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var busyAction by remember { mutableStateOf<String?>(null) }
     var apps by remember { mutableStateOf<List<AppItem>>(emptyList()) }
     var selectedApp by remember { mutableStateOf<AppItem?>(null) }
     var search by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("All") }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val installFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            scope.launch {
-                notice = "Preparing installer..."
-                try {
-                    withContext(Dispatchers.IO) { ApkronInstaller.install(context, uri) }
-                    notice = "Installation session started. Confirm the Android system prompt."
-                } catch (exception: Exception) {
-                    notice = exception.message ?: "Could not prepare this package."
-                }
-            }
-        }
-    }
-
     fun loadCatalog(key: String) {
         scope.launch {
             isLoading = true
@@ -244,24 +229,58 @@ private fun APKRONApp(preferences: android.content.SharedPreferences) {
                 selectedApp != null -> AppDetailsScreen(
                     app = selectedApp!!,
                     onBack = { selectedApp = null },
+                    isBusy = busyAction != null,
                     onInstall = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                            !context.packageManager.canRequestPackageInstalls()
-                        ) {
-                            context.startActivity(
-                                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
-                            )
-                            notice = "Allow APKRON to install apps, then return and tap INSTALL again."
-                        } else {
-                            installFilePicker.launch(arrayOf("*/*"))
+                        if (busyAction == null) {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                                !context.packageManager.canRequestPackageInstalls()
+                            ) {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+                                )
+                                notice = "Allow APKRON to install apps, then tap INSTALL again."
+                            } else {
+                                busyAction = "install"
+                                scope.launch {
+                                    notice = "Searching Downloads for the exact app file..."
+                                    try {
+                                        val target = selectedApp!!
+                                        val uri = withContext(Dispatchers.IO) { ApkronDownloads.findLatest(context, target) }
+                                        if (uri == null) {
+                                            notice = "No exact matching download was found. Download this app first."
+                                        } else {
+                                            withContext(Dispatchers.IO) { ApkronInstaller.install(context, uri) }
+                                            notice = "Installer prepared. Android will ask you to confirm."
+                                        }
+                                    } catch (exception: Exception) {
+                                        notice = exception.message ?: "Could not start the installer."
+                                    } finally {
+                                        busyAction = null
+                                    }
+                                }
+                            }
                         }
                     },
                     onDownload = {
-                        try {
-                            ApkronApi.download(context, selectedApp!!, license)
-                            notice = "Download added to Android Downloads."
-                        } catch (exception: Exception) {
-                            notice = exception.message ?: "Could not start download."
+                        if (busyAction == null) {
+                            busyAction = "download"
+                            scope.launch {
+                                try {
+                                    val target = selectedApp!!
+                                    val result = withContext(Dispatchers.IO) {
+                                        ApkronDownloads.enqueue(context, target, license)
+                                    }
+                                    notice = if (result.alreadyHandled) {
+                                        "This version is already downloading or is available: ${result.fileName}"
+                                    } else {
+                                        "Download started: ${result.fileName}"
+                                    }
+                                } catch (exception: Exception) {
+                                    notice = exception.message ?: "Could not start download."
+                                } finally {
+                                    busyAction = null
+                                }
+                            }
                         }
                     },
                     notice = notice
@@ -442,7 +461,7 @@ private fun AppCard(app: AppItem, onClick: () -> Unit) {
 }
 
 @Composable
-private fun AppDetailsScreen(app: AppItem, onBack: () -> Unit, onInstall: () -> Unit, onDownload: () -> Unit, notice: String?) {
+private fun AppDetailsScreen(app: AppItem, onBack: () -> Unit, isBusy: Boolean, onInstall: () -> Unit, onDownload: () -> Unit, notice: String?) {
     Column(Modifier.fillMaxSize().padding(24.dp)) {
         Text("‹  BACK", color = Cyan, fontSize = 14.sp, modifier = Modifier.clickable { onBack() })
         Spacer(Modifier.height(45.dp))
@@ -461,15 +480,17 @@ private fun AppDetailsScreen(app: AppItem, onBack: () -> Unit, onInstall: () -> 
         Spacer(Modifier.height(30.dp))
         OutlinedButton(
             onClick = onInstall,
+            enabled = !isBusy,
             modifier = Modifier.fillMaxWidth().height(52.dp),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = Cyan)
-        ) { Text("INSTALL APK / XAPK", fontWeight = FontWeight.Bold) }
+        ) { if (isBusy) CircularProgressIndicator(Modifier.size(18.dp), color = Cyan, strokeWidth = 2.dp) else Text("INSTALL APK / XAPK", fontWeight = FontWeight.Bold) }
         Spacer(Modifier.height(10.dp))
         Button(
             onClick = onDownload,
+            enabled = !isBusy,
             modifier = Modifier.fillMaxWidth().height(52.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Background)
-        ) { Text("DOWNLOAD FILE", fontWeight = FontWeight.Bold) }
+        ) { Text(if (isBusy) "PLEASE WAIT..." else "DOWNLOAD FILE", fontWeight = FontWeight.Bold) }
         if (notice != null) {
             Spacer(Modifier.height(12.dp))
             Text(notice, color = Muted, fontSize = 12.sp)
