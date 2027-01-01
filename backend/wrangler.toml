@@ -1,0 +1,16 @@
+name = "apkron-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "apkron-db"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "APK_BUCKET"
+bucket_name = "apkron-apks"
+
+[vars]
+ALLOWED_ORIGIN = "*"
