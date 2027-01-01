@@ -5,7 +5,7 @@ compatibility_date = "2026-12-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "apkron-db"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "331f9b52-d448-4c04-af10-04f7d1943a83"
 migrations_dir = "migrations"
 
 
