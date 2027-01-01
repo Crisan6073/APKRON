@@ -20,3 +20,5 @@ Create Cloudflare D1, configure GitHub Actions secrets, deploy the Worker, and d
 
 ## Important
 Only distribute APKs you own or have explicit permission to redistribute. Verify publisher, signature, permissions and integrity. The current MVP has no customer accounts/device binding, so a key can be shared.
+
+Backend deployments to Cloudflare run automatically when changes are pushed to `main`.
