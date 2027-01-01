@@ -112,8 +112,11 @@ export default {
         if (!/\.(apk|xapk)$/i.test(originalFileName)) {
           return cors(request, env, json({ error: "The selected release asset is not an APK or XAPK" }, 409));
         }
-        const fileName = originalFileName.replace(/[^a-zA-Z0-9._-]/g, "_");
-        const isXapk = fileName.toLowerCase().endsWith(".xapk");
+        const configuredFileName = String(app.file_name || originalFileName);
+        const configuredExtension = configuredFileName.toLowerCase().endsWith(".xapk") ? ".xapk" : ".apk";
+        const baseName = originalFileName.replace(/\.(apk|xapk)$/i, "").replace(/[^a-zA-Z0-9._-]/g, "_");
+        const fileName = `${baseName}${configuredExtension}`;
+        const isXapk = configuredExtension === ".xapk";
         const upstream = await fetch(`https://api.github.com/repos/${env.GITHUB_RELEASES_REPO}/releases/assets/${assetId}`, {
           headers: {
             "Authorization": `Bearer ${env.GITHUB_RELEASES_TOKEN}`,
@@ -220,10 +223,12 @@ export default {
         if (!assetResponse.ok) return cors(request, env, json({ error: "GitHub release asset not found or not accessible" }, 409));
         const asset = await assetResponse.json() as { size?: number; name?: string; content_type?: string };
         if (!asset.name || !/\.(apk|xapk)$/i.test(asset.name)) return cors(request, env, json({ error: "The selected GitHub release asset must be an APK or XAPK" }, 400));
+        const fileType = body.fileType === "xapk" ? "xapk" : body.fileType === "apk" ? "apk" : (asset.name.toLowerCase().endsWith(".xapk") ? "xapk" : "apk");
+        const storedFileName = asset.name.replace(/\.(apk|xapk)$/i, `.${fileType}`);
         const sizeBytes = declaredSize > 0 ? declaredSize : Number(asset.size || 0);
         await env.DB.prepare(
           "INSERT INTO apps (slug,name,description,category,version,size_bytes,icon_url,r2_key,file_name,published,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(slug) DO UPDATE SET name=excluded.name,description=excluded.description,category=excluded.category,version=excluded.version,size_bytes=excluded.size_bytes,icon_url=excluded.icon_url,r2_key=excluded.r2_key,file_name=excluded.file_name,published=excluded.published,updated_at=excluded.updated_at"
-        ).bind(body.slug, body.name.trim(), body.description.trim(), body.category.trim(), body.version, sizeBytes, body.iconUrl || null, String(assetId), asset.name, body.published === false ? 0 : 1, Math.floor(Date.now()/1000)).run();
+        ).bind(body.slug, body.name.trim(), body.description.trim(), body.category.trim(), body.version, sizeBytes, body.iconUrl || null, String(assetId), storedFileName, body.published === false ? 0 : 1, Math.floor(Date.now()/1000)).run();
         return cors(request, env, json({ ok: true }));
       }
 
