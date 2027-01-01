@@ -2,7 +2,12 @@ package com.crisan6073.apkron
 
 import android.app.DownloadManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.os.Bundle
 import android.os.Environment
 import androidx.activity.ComponentActivity
@@ -177,6 +182,19 @@ private fun APKRONApp(preferences: android.content.SharedPreferences) {
     var category by remember { mutableStateOf("All") }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val installFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                notice = "Preparing installer..."
+                try {
+                    withContext(Dispatchers.IO) { ApkronInstaller.install(context, uri) }
+                    notice = "Installation session started. Confirm the Android system prompt."
+                } catch (exception: Exception) {
+                    notice = exception.message ?: "Could not prepare this package."
+                }
+            }
+        }
+    }
 
     fun loadCatalog(key: String) {
         scope.launch {
@@ -226,6 +244,18 @@ private fun APKRONApp(preferences: android.content.SharedPreferences) {
                 selectedApp != null -> AppDetailsScreen(
                     app = selectedApp!!,
                     onBack = { selectedApp = null },
+                    onInstall = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                            !context.packageManager.canRequestPackageInstalls()
+                        ) {
+                            context.startActivity(
+                                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+                            )
+                            notice = "Allow APKRON to install apps, then return and tap INSTALL again."
+                        } else {
+                            installFilePicker.launch(arrayOf("*/*"))
+                        }
+                    },
                     onDownload = {
                         try {
                             ApkronApi.download(context, selectedApp!!, license)
@@ -412,7 +442,7 @@ private fun AppCard(app: AppItem, onClick: () -> Unit) {
 }
 
 @Composable
-private fun AppDetailsScreen(app: AppItem, onBack: () -> Unit, onDownload: () -> Unit, notice: String?) {
+private fun AppDetailsScreen(app: AppItem, onBack: () -> Unit, onInstall: () -> Unit, onDownload: () -> Unit, notice: String?) {
     Column(Modifier.fillMaxSize().padding(24.dp)) {
         Text("‹  BACK", color = Cyan, fontSize = 14.sp, modifier = Modifier.clickable { onBack() })
         Spacer(Modifier.height(45.dp))
@@ -429,6 +459,12 @@ private fun AppDetailsScreen(app: AppItem, onBack: () -> Unit, onDownload: () ->
         DetailRow("FILE SIZE", app.sizeLabel)
         DetailRow("PLATFORM", "Android")
         Spacer(Modifier.height(30.dp))
+        OutlinedButton(
+            onClick = onInstall,
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = Cyan)
+        ) { Text("INSTALL APK / XAPK", fontWeight = FontWeight.Bold) }
+        Spacer(Modifier.height(10.dp))
         Button(
             onClick = onDownload,
             modifier = Modifier.fillMaxWidth().height(52.dp),
