@@ -31,7 +31,9 @@ internal object ApkronInstaller {
 
         if (apkFiles.isEmpty()) throw IllegalArgumentException("No APK packages were found in this file.")
         val installer = context.packageManager.packageInstaller
-        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            setSize(apkFiles.sumOf { it.length() })
+        }
         val sessionId = installer.createSession(params)
         try {
             installer.openSession(sessionId).use { session ->
@@ -85,10 +87,14 @@ internal object ApkronInstaller {
         }
         val found = mutableListOf<Pair<String, File>>()
         var totalBytes = 0L
+        var containsObb = false
         context.contentResolver.openInputStream(uri)?.use { raw ->
             ZipInputStream(raw).use { zip ->
                 var entry = zip.nextEntry
                 while (entry != null) {
+                    if (!entry.isDirectory && entry.name.endsWith(".obb", ignoreCase = true)) {
+                        containsObb = true
+                    }
                     if (!entry.isDirectory && entry.name.endsWith(".apk", ignoreCase = true)) {
                         if (found.size >= MAX_APK_FILES) throw IllegalArgumentException("This XAPK contains too many APK splits.")
                         val file = File(directory, "part_${found.size}.apk")
@@ -111,6 +117,11 @@ internal object ApkronInstaller {
                 }
             }
         } ?: throw IllegalArgumentException("Android could not read the selected XAPK.")
+
+        if (containsObb) {
+            directory.deleteRecursively()
+            throw IllegalArgumentException("This XAPK contains OBB data. APKRON can install APK and split packages, but this bundle also needs additional game data that is not supported yet.")
+        }
 
         // Base APK must be installed before configuration splits.
         return found.sortedWith(
