@@ -23,6 +23,7 @@ internal object ApkronDownloads {
 
     private fun marker(app: AppItem) = "APKRON:" + app.slug + ":" + app.version
 
+    @Synchronized
     fun enqueue(context: Context, app: AppItem, license: String): Result {
         val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val expectedName = fileName(app)
@@ -101,13 +102,15 @@ internal object ApkronDownloads {
             var newestUri: Uri? = null
             var newestTime = Long.MIN_VALUE
             while (cursor.moveToNext()) {
-                val title = cursor.getString(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE))
-                val description = cursor.getString(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_DESCRIPTION))
                 val status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
-                if (title != app.name || description != marker(app) || status != DownloadManager.STATUS_SUCCESSFUL) continue
+                if (status != DownloadManager.STATUS_SUCCESSFUL) continue
                 val local = cursor.getString(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI)) ?: continue
                 val uri = Uri.parse(local)
-                val modifiedColumn = cursor.getColumnIndex("last_modified_timestamp")
+                val downloadedName = Uri.decode(uri.lastPathSegment.orEmpty())
+                if (downloadedName != expectedName) continue
+                val localPath = uri.path.orEmpty()
+                if (!localPath.contains("/Download/") && !localPath.contains("/downloads/")) continue
+                val modifiedColumn = cursor.getColumnIndex(DownloadManager.COLUMN_LAST_MODIFIED_TIMESTAMP)
                 val modified = if (modifiedColumn >= 0) cursor.getLong(modifiedColumn) else 0L
                 if (modified >= newestTime && uriExists(context, uri)) {
                     newestTime = modified
