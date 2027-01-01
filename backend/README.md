@@ -21,8 +21,8 @@ Never paste tokens into chat or commit them to the repository.
 ## Store and publish an APK
 1. Confirm the APK is yours or you have explicit redistribution permission.
 2. In the private `APKRON-APPS` repository, create a GitHub Release and upload the APK as a release asset.
-3. Find the asset ID from the GitHub API release-assets listing or the asset details available through the GitHub API.
-4. In the APKRON admin panel, enter that numeric asset ID and the app metadata. The Worker verifies that the asset exists and is an APK.
+3. In APKRON Admin, click **CARGAR APKs DE GITHUB RELEASES** and select the uploaded APK from the list.
+4. Complete the app metadata and publish it. The Worker verifies the selected asset and its .apk filename.
 5. The Android app downloads through the Worker; the private repository token stays server-side and the license is checked before every download.
 
 ## Admin panel
